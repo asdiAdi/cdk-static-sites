@@ -55,4 +55,4 @@ jobs:
           aws-region: us-east-1
 
       - name: Deploy Test
-        run: npx cdk deploy ${{ vars.TEST_STACK }} --require-approval never --ci
+        run: npx cdk deploy --all --require-approval never --ci
