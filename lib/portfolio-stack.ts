@@ -9,6 +9,7 @@ export class PortfolioStack extends cdk.Stack {
     new StaticSiteConstruct(this, "Portfolio", {
       secondLevelDomain: "carladi.com",
       subDomain: "portfolio",
+      externalDns: true,
     });
   }
 }

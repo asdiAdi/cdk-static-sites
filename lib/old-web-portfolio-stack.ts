@@ -9,6 +9,7 @@ export class OldWebPortfolioStack extends cdk.Stack {
     new StaticSiteConstruct(this, "OldWebPortfolio", {
       secondLevelDomain: "carladi.com",
       subDomain: "oldwebportfolio",
+      externalDns: true,
     });
   }
 }

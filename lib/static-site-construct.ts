@@ -6,6 +6,7 @@ import * as acm from "aws-cdk-lib/aws-certificatemanager";
 import * as route53 from "aws-cdk-lib/aws-route53";
 import * as route53_targets from "aws-cdk-lib/aws-route53-targets";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as custom from "aws-cdk-lib/custom-resources";
 import { Construct } from "constructs";
@@ -22,6 +23,8 @@ export const GITHUB_OIDC_PROVIDER_ARN =
 export const SITE_SECRETS_TABLE_ARN =
   "arn:aws:dynamodb:us-east-1:882357180990:table/gh_site_secrets";
 export const SITE_SECRETS_AWS_REGION = "us-east-1";
+export const DEFAULT_CERTIFICATE_PARAMETER_PREFIX =
+  "/external-dns/certifications";
 
 export type GithubOwnerProps =
   | { githubOwner?: undefined; githubOwnerId?: undefined }
@@ -36,9 +39,33 @@ interface StaticSiteBaseProps {
   secondLevelDomain: string;
 }
 
-export type StaticSiteConstructProps = StaticSiteBaseProps &
+type StaticSiteCommonProps = StaticSiteBaseProps &
   GithubOwnerProps &
   GithubRepoProps;
+
+export type StaticSiteConstructProps =
+  | (StaticSiteCommonProps & {
+      /**
+       * Manage DNS in Route53: look up the hosted zone, create the certificate
+       * with DNS validation, and create A/AAAA alias records.
+       */
+      externalDns?: false;
+      parameterPrefix?: never;
+    })
+  | (StaticSiteCommonProps & {
+      /**
+       * Authoritative DNS is managed outside Route53. Skips hosted zone
+       * lookup and alias records; the certificate uses manual DNS validation
+       * and its ARN is stored in SSM Parameter Store.
+       */
+      externalDns: true;
+      /**
+       * SSM Parameter Store prefix under which the certificate ARN is saved.
+       *
+       * @default "/external-dns/certifications"
+       */
+      parameterPrefix?: string;
+    });
 
 export class StaticSiteConstruct extends Construct {
   public readonly bucket: s3.Bucket;
@@ -53,16 +80,35 @@ export class StaticSiteConstruct extends Construct {
     const constructId = `${props.subDomain}-${props.secondLevelDomain}`;
     new cdk.CfnOutput(this, "DomainName", { value: "https://" + domainName });
 
-    const hostedZone = route53.HostedZone.fromLookup(
-      this,
-      `${constructId}-HostedZone`,
-      { domainName: props.secondLevelDomain },
-    );
+    let hostedZone: route53.IHostedZone | undefined;
+    let certificate: acm.Certificate;
 
-    this.certificate = new acm.Certificate(this, `${constructId}-Certificate`, {
-      domainName: domainName,
-      validation: acm.CertificateValidation.fromDns(hostedZone),
-    });
+    if (props.externalDns) {
+      certificate = new acm.Certificate(this, `${constructId}-Certificate`, {
+        domainName: domainName,
+        validation: acm.CertificateValidation.fromDns(),
+      });
+      const parameterPrefix =
+        props.parameterPrefix ?? DEFAULT_CERTIFICATE_PARAMETER_PREFIX;
+      new ssm.StringParameter(this, `${constructId}-CertificateArnParameter`, {
+        parameterName: `${parameterPrefix}/${domainName}`,
+        description: `ACM certificate ARN for ${domainName}`,
+        stringValue: certificate.certificateArn,
+        tier: ssm.ParameterTier.STANDARD,
+      });
+    } else {
+      hostedZone = route53.HostedZone.fromLookup(
+        this,
+        `${constructId}-HostedZone`,
+        { domainName: props.secondLevelDomain },
+      );
+
+      certificate = new acm.Certificate(this, `${constructId}-Certificate`, {
+        domainName: domainName,
+        validation: acm.CertificateValidation.fromDns(hostedZone),
+      });
+    }
+    this.certificate = certificate;
     new cdk.CfnOutput(this, "Certificate", {
       value: this.certificate.certificateArn,
     });
@@ -108,28 +154,30 @@ export class StaticSiteConstruct extends Construct {
       value: this.distribution.distributionDomainName,
     });
 
-    const alias = new route53_targets.CloudFrontTarget(this.distribution);
-    const aRecord = new route53.ARecord(this, `${constructId}-ARecord`, {
-      zone: hostedZone,
-      target: route53.RecordTarget.fromAlias(alias),
-      recordName: props.subDomain,
-    });
-    new cdk.CfnOutput(this, "Arecord", {
-      value: aRecord.domainName,
-    });
-
-    const aaaaRecord = new route53.AaaaRecord(
-      this,
-      `${constructId}-AaaaRecord`,
-      {
+    if (hostedZone) {
+      const alias = new route53_targets.CloudFrontTarget(this.distribution);
+      const aRecord = new route53.ARecord(this, `${constructId}-ARecord`, {
         zone: hostedZone,
         target: route53.RecordTarget.fromAlias(alias),
         recordName: props.subDomain,
-      },
-    );
-    new cdk.CfnOutput(this, "AaaaRecord", {
-      value: aaaaRecord.domainName,
-    });
+      });
+      new cdk.CfnOutput(this, "Arecord", {
+        value: aRecord.domainName,
+      });
+
+      const aaaaRecord = new route53.AaaaRecord(
+        this,
+        `${constructId}-AaaaRecord`,
+        {
+          zone: hostedZone,
+          target: route53.RecordTarget.fromAlias(alias),
+          recordName: props.subDomain,
+        },
+      );
+      new cdk.CfnOutput(this, "AaaaRecord", {
+        value: aaaaRecord.domainName,
+      });
+    }
 
     this.deployRole = this.createGithubDeployRole(
       constructId,

@@ -9,6 +9,7 @@ export class SudokuStack extends cdk.Stack {
     new StaticSiteConstruct(this, "Sudoku", {
       secondLevelDomain: "carladi.com",
       subDomain: "sudoku",
+      externalDns: true,
     });
   }
 }

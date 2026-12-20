@@ -9,6 +9,7 @@ export class OldEcommerceStack extends cdk.Stack {
     new StaticSiteConstruct(this, "OldEcommerce", {
       secondLevelDomain: "carladi.com",
       subDomain: "old-ecommerce",
+      externalDns: true,
     });
   }
 }

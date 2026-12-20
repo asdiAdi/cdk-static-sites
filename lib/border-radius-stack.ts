@@ -9,6 +9,7 @@ export class BorderRadiusStack extends cdk.Stack {
     new StaticSiteConstruct(this, "BorderRadius", {
       secondLevelDomain: "carladi.com",
       subDomain: "border-radius",
+      externalDns: true,
     });
   }
 }

@@ -9,6 +9,7 @@ export class CalcTsStack extends cdk.Stack {
     new StaticSiteConstruct(this, "CalcTs", {
       secondLevelDomain: "carladi.com",
       subDomain: "calc-ts",
+      externalDns: true,
     });
   }
 }
